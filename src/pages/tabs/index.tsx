@@ -13,8 +13,9 @@ import {
   BsBoxArrowUpRight,
   BsClockHistory,
   BsLayoutSplit,
+  BsTrash,
 } from "solid-icons/bs"
-import { createEffect, onCleanup, onMount } from "solid-js"
+import { createEffect, createSignal, For, onCleanup, onMount } from "solid-js"
 import { useRouter, useTitle } from "~/hooks"
 import { PathJump } from "~/pages/home/PathJump"
 import { getMainColor, getSetting } from "~/store"
@@ -29,13 +30,25 @@ import {
 } from "~/utils"
 import { isMac } from "~/utils/compatibility"
 import { isShellMessage, ShellCommand, shellCommandForKey } from "~/utils/embed"
+import {
+  DEFAULT_WORKSPACE,
+  LEGACY_LAYOUT_KEY,
+  layoutKey,
+  normalizeWorkspace,
+  parseWorkspaces,
+  tabsPath,
+  WORKSPACES_KEY,
+} from "~/utils/workspace"
 import "./dockview.css"
 
 // Each tab is an iframe of the normal UI (see utils/embed.ts), so tabs keep
 // their own state; dockview supplies tabs, splits, drag, resize and the
-// serialisable layout, which is kept per browser.
+// serialisable layout. Each workspace (/@tabs?ws=<name>) keeps its own
+// layout on the server; two windows on the same workspace: the last save wins,
+// and a refresh loads whatever was saved last.
 
-const LAYOUT_KEY = "openlist.tabs.layout"
+// Names cannot contain ":", so this never collides with a workspace.
+const NEW_WORKSPACE = ":new"
 const BAR_HEIGHT = 36
 
 type TabParams = { path: string }
@@ -72,20 +85,30 @@ class FrameRenderer implements IContentRenderer {
 }
 
 const Tabs = () => {
-  useTitle(() => `Tabs | ${getSetting("site_title")}`)
   const { searchParams } = useRouter()
+  const ws = normalizeWorkspace(searchParams["ws"] ?? "") ?? DEFAULT_WORKSPACE
+  const LAYOUT_KEY = layoutKey(ws)
+  useTitle(() => `Tabs · ${ws} | ${getSetting("site_title")}`)
+  const [workspaces, setWorkspaces] = createSignal([ws])
   const { colorMode } = useColorMode()
   const frames = new Map<string, FrameRenderer>()
   let host!: HTMLDivElement
   let api: DockviewApi | undefined
   let saveTimer: ReturnType<typeof setTimeout> | undefined
   let nextId = Date.now()
+  // What the server holds for this workspace as far as this window knows;
+  // an unchanged layout is not written back, so an idle window never
+  // overwrites another window's newer save.
+  let lastSaved: string | undefined
 
-  // The layout lives on the server per user (so it survives restarts and
-  // follows the user to other browsers) and in localStorage as a fallback.
+  // The layout lives on the server per user and workspace (so it survives
+  // restarts and follows the user to other browsers) and in localStorage as a
+  // fallback.
   const writeLayout = (keepalive = false) => {
     if (!api) return
     const value = JSON.stringify(api.toJSON())
+    if (value === lastSaved) return
+    lastSaved = value
     try {
       localStorage.setItem(LAYOUT_KEY, value)
     } catch {}
@@ -246,13 +269,63 @@ const Tabs = () => {
     }
   }
 
+  const fetchState = async (key: string): Promise<string | null> => {
+    try {
+      const resp = await uiStateGet(key)
+      if (resp.code === 200 && resp.data) return resp.data as string
+    } catch {}
+    return null
+  }
+
+  const loadWorkspaces = async () =>
+    parseWorkspaces(await fetchState(WORKSPACES_KEY))
+  const storeWorkspaces = (list: string[]) => {
+    setWorkspaces(list)
+    return uiStateSet(WORKSPACES_KEY, JSON.stringify(list)).catch(() => {})
+  }
+  const goTo = (name: string) => {
+    flush()
+    location.assign(joinBase(tabsPath(name)))
+  }
+  const createWorkspace = async () => {
+    const raw = window.prompt("New workspace name (letters, digits, - and _)")
+    if (raw === null) return
+    const name = normalizeWorkspace(raw)
+    if (!name) return notify.error(`Not a usable workspace name: ${raw}`)
+    const list = await loadWorkspaces()
+    if (!list.includes(name)) await storeWorkspaces([...list, name])
+    goTo(name)
+  }
+  const deleteWorkspace = async () => {
+    if (ws === DEFAULT_WORKSPACE) return
+    if (!window.confirm(`Delete workspace "${ws}" and its tabs?`)) return
+    clearTimeout(saveTimer)
+    saveTimer = undefined
+    await uiStateSet(LAYOUT_KEY, "").catch(() => {})
+    try {
+      localStorage.removeItem(LAYOUT_KEY)
+    } catch {}
+    await storeWorkspaces((await loadWorkspaces()).filter((n) => n !== ws))
+    location.assign(joinBase(tabsPath(DEFAULT_WORKSPACE)))
+  }
+  const onPickWorkspace = (e: Event) => {
+    const select = e.currentTarget as HTMLSelectElement
+    const value = select.value
+    select.value = ws
+    if (value === NEW_WORKSPACE) createWorkspace()
+    else if (value !== ws) goTo(value)
+  }
+
   const restore = async () => {
     if (!api) return
-    let saved: string | null = null
-    try {
-      const resp = await uiStateGet(LAYOUT_KEY)
-      if (resp.code === 200 && resp.data) saved = resp.data
-    } catch {}
+    const list = await loadWorkspaces()
+    if (list.includes(ws)) setWorkspaces(list)
+    else storeWorkspaces([...list, ws])
+    let saved = await fetchState(LAYOUT_KEY)
+    // The layout saved before workspaces existed seeds the default one.
+    if (!saved && ws === DEFAULT_WORKSPACE)
+      saved = await fetchState(LEGACY_LAYOUT_KEY)
+    if (saved) lastSaved = saved
     if (!saved) {
       try {
         saved = localStorage.getItem(LAYOUT_KEY)
@@ -350,6 +423,37 @@ const Tabs = () => {
   return (
     <Box h="100vh" w="100vw" overflow="hidden" bgColor="$background">
       <HStack h={`${BAR_HEIGHT}px`} px="$2" spacing="$2">
+        <select
+          title="Workspace: each one keeps its own tabs"
+          value={ws}
+          onChange={onPickWorkspace}
+          style={{
+            height: "26px",
+            "max-width": "12rem",
+            padding: "0 4px",
+            "border-radius": "6px",
+            border: "1px solid var(--hope-colors-neutral7)",
+            background: "transparent",
+            color: getMainColor(),
+            "font-size": "14px",
+          }}
+        >
+          <For each={workspaces()}>
+            {(name) => (
+              <option value={name} selected={name === ws}>
+                {name}
+              </option>
+            )}
+          </For>
+          <option value={NEW_WORKSPACE}>+ New workspace…</option>
+        </select>
+        {ws !== DEFAULT_WORKSPACE && (
+          <BarButton
+            icon={BsTrash}
+            label="Delete workspace"
+            onClick={deleteWorkspace}
+          />
+        )}
         <BarButton
           icon={BsClockHistory}
           label="Open"
