@@ -253,3 +253,24 @@ func TestIsEncrypt(t *testing.T) {
 		})
 	}
 }
+
+func TestPaginationAllPagesBeyondFirst(t *testing.T) {
+	objs := make([]model.Obj, 5)
+	for i := range objs {
+		objs[i] = &model.Object{Name: string(rune('a' + i))}
+	}
+	cases := []struct {
+		page, perPage, want int
+	}{
+		{1, 0, 5}, {2, 0, 0}, {3, 0, 0}, {7, 0, 0}, // per_page 0 = all; page 3 used to overflow to start -2
+		{1, 2, 2}, {3, 2, 1}, {4, 2, 0}, {9, 2, 0},
+	}
+	for _, c := range cases {
+		req := &model.PageReq{Page: c.page, PerPage: c.perPage}
+		req.Validate()
+		total, got := pagination(objs, req)
+		if total != 5 || len(got) != c.want {
+			t.Errorf("page %d per_page %d: total %d, %d objs; want 5, %d", c.page, c.perPage, total, len(got), c.want)
+		}
+	}
+}

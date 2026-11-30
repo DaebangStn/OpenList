@@ -214,14 +214,12 @@ func isEncrypt(meta *model.Meta, path string) bool {
 func pagination(objs []model.Obj, req *model.PageReq) (int, []model.Obj) {
 	pageIndex, pageSize := req.Page, req.PerPage
 	total := len(objs)
-	start := (pageIndex - 1) * pageSize
-	if start > total {
+	// PerPage 0 means all (Validate sets MaxInt), so (page-1)*pageSize overflows for page >= 3: compare by division.
+	if pageIndex-1 > total/pageSize {
 		return total, []model.Obj{}
 	}
-	end := start + pageSize
-	if end > total {
-		end = total
-	}
+	start := (pageIndex - 1) * pageSize
+	end := start + min(pageSize, total-start)
 	return total, objs[start:end]
 }
 
