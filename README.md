@@ -1,3 +1,15 @@
+> **pathjump fork.** This repository is OpenList with its frontend in `frontend/` and a few additions for browsing
+> one machine's files: a Ctrl+P path palette, view history, tabs, a path index. Install it on Linux with
+>
+> ```bash
+> git clone https://github.com/DaebangStn/OpenList.git && cd OpenList
+> ./pathjump.sh install            # needs Node.js and Go (or pixi); asks for the admin name and password
+> ```
+>
+> It serves on http://127.0.0.1:5244 (`--addr`, `--port`, `--data` to change), as the systemd user unit
+> `openlist.service`. `./pathjump.sh deploy` rebuilds and restarts it, `./pathjump.sh upstream` merges upstream OpenList
+> and OpenList-Frontend.
+
 <div align="center">
   <img src="https://raw.githubusercontent.com/OpenListTeam/Logo/main/logo.svg" width="128" height="128" alt="logo" />
 

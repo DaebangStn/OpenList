@@ -23,6 +23,8 @@ output/
 /bin/*
 *.json
 !renovate.json
+# the frontend (pathjump fork) keeps its package.json, tsconfig.json, ... (its own .gitignore covers node_modules / dist)
+!/frontend/**/*.json
 /build
 /data/
 /tmp/
