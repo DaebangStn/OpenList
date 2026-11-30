@@ -1,0 +1,10 @@
+dist/
+solid-router/
+pnpm-lock.yaml
+.husky
+.prettierignore
+.gitignore
+*.ttf
+*.otf
+*.woff2
+src/pages/tabs/dockview.css
