@@ -96,6 +96,11 @@ func Start() {
 		gin.SetMode(gin.ReleaseMode)
 	}
 	r := gin.New()
+	// Only a local reverse proxy (tailscale serve) may set X-Forwarded-For; a client on the public link
+	// must not pick its own ClientIP, or it walks around the per-IP login lock (LoginCache).
+	if err := r.SetTrustedProxies([]string{"127.0.0.1", "::1"}); err != nil {
+		utils.Log.Fatalf("set trusted proxies: %+v", err)
+	}
 
 	// gin log
 	if conf.Conf.Log.Filter.Enable {
